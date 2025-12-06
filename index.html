@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Video to GIF Converter</title>
+    <!-- Load gif.js library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.js"></script>
+    <style>
+        :root {
+            --primary: #6366f1;
+            --bg: #f8fafc;
+            --surface: #ffffff;
+            --text: #1e293b;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            background: var(--surface);
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+            width: 100%;
+            max-width: 600px;
+        }
+
+        h1 { margin-top: 0; text-align: center; font-size: 1.5rem; }
+
+        .drop-zone {
+            border: 2px dashed #cbd5e1;
+            border-radius: 8px;
+            padding: 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: border-color 0.2s;
+            margin-bottom: 1.5rem;
+        }
+
+        .drop-zone:hover { border-color: var(--primary); }
+        .drop-zone.dragover { background-color: #eef2ff; border-color: var(--primary); }
+
+        input[type="file"] { display: none; }
+
+        .controls {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+            display: none; /* Hidden until video loaded */
+        }
+
+        .control-group { display: flex; flex-direction: column; gap: 0.5rem; }
+        
+        label { font-size: 0.875rem; font-weight: 500; }
+        
+        input, select {
+            padding: 0.5rem;
+            border: 1px solid #cbd5e1;
+            border-radius: 4px;
+            font-size: 1rem;
+        }
+
+        button {
+            background-color: var(--primary);
+            color: white;
+            border: none;
+            padding: 0.75rem 1.5rem;
+            border-radius: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            width: 100%;
+            font-size: 1rem;
+            transition: opacity 0.2s;
+        }
+
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        #preview-container {
+            margin-bottom: 1.5rem;
+            display: none;
+            text-align: center;
+        }
+
+        video, img {
+            max-width: 100%;
+            border-radius: 4px;
+            background: #000;
+        }
+
+        .status {
+            margin-top: 1rem;
+            text-align: center;
+            font-size: 0.9rem;
+            color: var(--primary);
+            min-height: 1.5em;
+        }
+
+        .result-container {
+            display: none;
+            margin-top: 2rem;
+            text-align: center;
+            border-top: 1px solid #e2e8f0;
+            padding-top: 2rem;
+        }
+
+        .download-btn {
+            background-color: #10b981;
+            margin-top: 1rem;
+            display: inline-block;
+            text-decoration: none;
+            text-align: center;
+        }
+
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Video to GIF</h1>
+
+    <!-- Upload Area -->
+    <div class="drop-zone" id="dropZone">
+        <p>Click to upload or drag video here</p>
+        <span style="font-size: 0.8rem; color: #64748b;">(Short clips work best)</span>
+        <input type="file" id="fileInput" accept="video/*">
+    </div>
+
+    <!-- Video Preview -->
+    <div id="preview-container">
+        <video id="videoElement" controls muted playsinline></video>
+    </div>
+
+    <!-- Settings -->
+    <div class="controls" id="controls">
+        <div class="control-group">
+            <label for="widthInput">GIF Width (px)</label>
+            <input type="number" id="widthInput" value="720" min="100" max="1080">
+        </div>
+        <div class="control-group">
+            <label for="fpsInput">Frame Rate (FPS)</label>
+            <input type="number" id="fpsInput" value="10" min="1" max="30">
+        </div>
+        <div style="grid-column: span 2;">
+            <button id="convertBtn">Convert to GIF</button>
+        </div>
+    </div>
+
+    <!-- Status Bar -->
+    <div class="status" id="statusText"></div>
+
+    <!-- Output -->
+    <div class="result-container" id="resultContainer">
+        <h3>Result</h3>
+        <img id="gifResult" alt="Generated GIF">
+        <a id="downloadLink" class="download-btn button">Download GIF</a>
+    </div>
+</div>
+
+<script>
+    // Elements
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const video = document.getElementById('videoElement');
+    const controls = document.getElementById('controls');
+    const previewContainer = document.getElementById('preview-container');
+    const convertBtn = document.getElementById('convertBtn');
+    const statusText = document.getElementById('statusText');
+    const resultContainer = document.getElementById('resultContainer');
+    const gifResult = document.getElementById('gifResult');
+    const downloadLink = document.getElementById('downloadLink');
+
+    // State
+    let gifWorkerBlobURL = null;
+
+    // 1. Setup - Fetch the worker code to make this a single-file app
+    // Browsers block cross-origin workers, so we fetch the code and create a local Blob URL
+    async function setupWorker() {
+        try {
+            const response = await fetch('https://cdnjs.cloudflare.com/ajax/libs/gif.js/0.2.0/gif.worker.js');
+            const workerCode = await response.text();
+            const blob = new Blob([workerCode], { type: 'application/javascript' });
+            gifWorkerBlobURL = URL.createObjectURL(blob);
+        } catch (e) {
+            console.error("Failed to load worker:", e);
+            statusText.textContent = "Error loading GIF library. Please check your internet connection.";
+        }
+    }
+    setupWorker();
+
+    // 2. Event Listeners for Upload
+    dropZone.addEventListener('click', () => fileInput.click());
+    
+    dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('dragover');
+    });
+
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+
+    dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('dragover');
+        if (e.dataTransfer.files.length) {
+            handleFile(e.dataTransfer.files[0]);
+        }
+    });
+
+    fileInput.addEventListener('change', (e) => {
+        if (e.target.files.length) {
+            handleFile(e.target.files[0]);
+        }
+    });
+
+    // 3. Handle File Load
+    function handleFile(file) {
+        if (!file.type.startsWith('video/')) {
+            alert('Please upload a valid video file.');
+            return;
+        }
+
+        const url = URL.createObjectURL(file);
+        video.src = url;
+        
+        video.onloadedmetadata = () => {
+            previewContainer.style.display = 'block';
+            controls.style.display = 'grid';
+            resultContainer.style.display = 'none';
+            statusText.textContent = `Loaded: ${file.name} (${video.duration.toFixed(1)}s)`;
+        };
+    }
+
+    // 4. Conversion Logic
+    convertBtn.addEventListener('click', async () => {
+        if (!gifWorkerBlobURL) {
+            alert("Library not ready yet. Please wait a moment.");
+            return;
+        }
+
+        const width = parseInt(document.getElementById('widthInput').value);
+        const fps = parseInt(document.getElementById('fpsInput').value);
+        const duration = video.duration;
+
+        // Validation
+        if (width > 800) if(!confirm("Large width may crash the browser. Continue?")) return;
+        if (duration > 30) if(!confirm("Video is long (>30s). This may take a while. Continue?")) return;
+
+        // UI Updates
+        convertBtn.disabled = true;
+        statusText.textContent = "Initializing converter...";
+        resultContainer.style.display = 'none';
+
+        // Initialize GIF Encoder
+        const gif = new GIF({
+            workers: 2,
+            quality: 10,
+            width: width,
+            height: width * (video.videoHeight / video.videoWidth),
+            workerScript: gifWorkerBlobURL 
+        });
+
+        // Canvas for capturing frames
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = width;
+        canvas.height = width * (video.videoHeight / video.videoWidth);
+
+        // Capture Loop
+        const step = 1 / fps;
+        let currentTime = 0;
+
+        statusText.textContent = "Capturing frames...";
+
+        try {
+            while (currentTime < duration) {
+                // Seek video
+                video.currentTime = currentTime;
+                
+                // Wait for seek to complete
+                await new Promise(resolve => {
+                    const onSeek = () => {
+                        video.removeEventListener('seeked', onSeek);
+                        resolve();
+                    };
+                    video.addEventListener('seeked', onSeek);
+                });
+
+                // Draw frame
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                
+                // Add to GIF
+                gif.addFrame(ctx, {copy: true, delay: (1000 / fps)});
+
+                // Update Progress
+                const progress = Math.round((currentTime / duration) * 100);
+                statusText.textContent = `Processing: ${progress}%`;
+
+                currentTime += step;
+            }
+
+            statusText.textContent = "Rendering GIF (this may take a moment)...";
+
+            gif.on('finished', (blob) => {
+                const gifUrl = URL.createObjectURL(blob);
+                gifResult.src = gifUrl;
+                downloadLink.href = gifUrl;
+                downloadLink.download = "animation.gif";
+                
+                resultContainer.style.display = 'block';
+                statusText.textContent = "Done!";
+                convertBtn.disabled = false;
+            });
+
+            gif.render();
+
+        } catch (err) {
+            console.error(err);
+            statusText.textContent = "Error during conversion.";
+            convertBtn.disabled = false;
+        }
+    });
+</script>
+
+</body>
+</html>
